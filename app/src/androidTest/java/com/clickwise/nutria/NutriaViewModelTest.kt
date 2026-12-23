@@ -13,6 +13,8 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
 
 @RunWith(AndroidJUnit4::class)
 class NutriaViewModelTest {
@@ -28,13 +30,18 @@ class NutriaViewModelTest {
         dir.mkdirs()
     }
 
-    private fun newViewModel(session: String? = null, url: String = "http://localhost:1"): NutriaViewModel {
+    private fun newViewModel(
+        session: String? = null,
+        url: String = "http://localhost:1",
+        // Vacía: las pruebas no buscan actualizaciones reales.
+        updatesUrl: String = "",
+    ): NutriaViewModel {
         lateinit var model: NutriaViewModel
         // Archivo temporal y un puerto donde no escucha nadie: ni peticiones reales ni tocar la sesión real.
         val file = File(app.cacheDir, "test-session-vm.json")
         if (session == null) file.delete() else file.writeText(session)
         val api = Api(url, file)
-        instrumentation.runOnMainSync { model = NutriaViewModel(app, api, dir) }
+        instrumentation.runOnMainSync { model = NutriaViewModel(app, api, dir, Updater(updatesUrl), File(dir, "updates")) }
         return model
     }
 
@@ -48,11 +55,15 @@ class NutriaViewModelTest {
         while (profile == null && System.currentTimeMillis() < deadline) Thread.sleep(50)
     }
 
-    /** Envía una foto pendiente a un servidor que contesta [reply] al crear la comida. */
-    private fun sendPhoto(reply: String, check: (NutriaViewModel) -> Unit) {
+    private fun writePendingPhoto() {
         File(dir, "pending.jpg").outputStream().use {
             Bitmap.createBitmap(40, 30, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.JPEG, 90, it)
         }
+    }
+
+    /** Envía una foto pendiente a un servidor que contesta [reply] al crear la comida. */
+    private fun sendPhoto(reply: String, check: (NutriaViewModel) -> Unit) {
+        writePendingPhoto()
         FakeServer().use { server ->
             val noMeals = 200 to """{"meals":[]}"""
             // Las comidas al arrancar, el envío y la recarga.
@@ -73,6 +84,59 @@ class NutriaViewModelTest {
     private fun await(done: () -> Boolean) {
         val deadline = System.currentTimeMillis() + 5_000
         while (!done() && System.currentTimeMillis() < deadline) Thread.sleep(50)
+    }
+
+    private fun FakeServer.publishNewVersion() =
+        responses.addAll(listOf(200 to "${BuildConfig.VERSION_CODE + 1}", 200 to "apk"))
+
+    @Test
+    fun newVersionBlocksAndLeavesApkReady() {
+        FakeServer().use { server ->
+            server.publishNewVersion()
+            val model = newViewModel(updatesUrl = server.url)
+            instrumentation.runOnMainSync { model.checkUpdate() }
+            await { model.update is Update.Ready }
+
+            assertEquals("apk", (model.update as Update.Ready).file.readText())
+        }
+    }
+
+    @Test
+    fun noConnectionDoesNotBlock() {
+        val model = newViewModel(updatesUrl = "http://127.0.0.1:1")
+        instrumentation.runOnMainSync { model.checkUpdate() }
+        Thread.sleep(1_000)
+
+        assertNull(model.update)
+    }
+
+    @Test
+    fun updateWaitsForSendToFinish() {
+        writePendingPhoto()
+        // Acepta la conexión y no contesta: el envío sigue en curso hasta que se cierra.
+        val silent = ServerSocket(0, 10, InetAddress.getByName("127.0.0.1"))
+        FakeServer().use { server ->
+            server.publishNewVersion()
+            val model = newViewModel(
+                """{"accessToken":"a","refreshToken":"r"}""", "http://127.0.0.1:${silent.localPort}", server.url,
+            )
+            try {
+                model.awaitPhoto()
+                instrumentation.runOnMainSync {
+                    model.sendPhoto()
+                    model.checkUpdate()
+                }
+                await { server.requests.isNotEmpty() }
+                Thread.sleep(500)
+                assertTrue(model.sending)
+                assertNull(model.update)
+            } finally {
+                silent.close()
+            }
+            await { model.update is Update.Ready }
+            assertFalse(model.sending)
+            assertTrue(model.update is Update.Ready)
+        }
     }
 
     @Test

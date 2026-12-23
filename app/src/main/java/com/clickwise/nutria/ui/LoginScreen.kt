@@ -161,6 +161,7 @@ fun LoginScreen(
                         color = TextSecondary,
                     )
                 }
+                VersionText()
             }
         }
     }

@@ -3,6 +3,14 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// Cada commit es una versión nueva; sin git o sin commits, 1.
+val commits = runCatching {
+    providers.exec {
+        commandLine("git", "rev-list", "--count", "HEAD")
+        isIgnoreExitValue = true
+    }.standardOutput.asText.get().trim().toInt()
+}.getOrDefault(1)
+
 android {
     namespace = "com.clickwise.nutria"
     compileSdk {
@@ -15,17 +23,21 @@ android {
         applicationId = "com.clickwise.nutria"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = commits
+        versionName = "0.1.$commits-beta"
 
         val apiUrl = providers.gradleProperty("nutriaApiUrl").get()
         buildConfigField("String", "API_URL", "\"$apiUrl\"")
+        val updatesUrl = providers.gradleProperty("nutriaUpdatesUrl").getOrElse("")
+        buildConfigField("String", "UPDATES_URL", "\"$updatesUrl\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
         release {
+            // La misma clave en el PC y en GitHub: se instala encima sin perder los datos.
+            signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

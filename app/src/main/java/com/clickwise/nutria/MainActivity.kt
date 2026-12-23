@@ -2,6 +2,7 @@ package com.clickwise.nutria
 
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -15,11 +16,13 @@ import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.activity.result.contract.ActivityResultContracts.TakePicture
 import androidx.activity.viewModels
+import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.clickwise.nutria.ui.HomeScreen
 import com.clickwise.nutria.ui.LoginScreen
+import com.clickwise.nutria.ui.UpdateScreen
 import com.clickwise.nutria.ui.theme.NutrIATheme
 import kotlinx.coroutines.launch
 
@@ -48,7 +51,11 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(statusBarStyle = darkBars, navigationBarStyle = darkBars)
         setContent {
             NutrIATheme {
-                if (model.loggedIn) {
+                val update = model.update
+                // Sustituye a todo lo demás, incluidos diálogos y hojas.
+                if (update != null) {
+                    UpdateScreen(update, onInstall = ::install, onRetry = { model.downloadUpdate(update.version) })
+                } else if (model.loggedIn) {
                     HomeScreen(
                         today = model.today,
                         day = model.day,
@@ -88,6 +95,27 @@ class MainActivity : ComponentActivity() {
         // Antes de Android 13 las notificaciones no necesitan permiso.
         if (savedInstanceState == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        model.checkUpdate()
+    }
+
+    private fun install() {
+        val ready = model.update as? Update.Ready ?: return
+        // El sistema puede haber vaciado la caché.
+        if (!ready.file.exists()) return model.downloadUpdate(ready.version)
+        val uri = FileProvider.getUriForFile(this, "$packageName.files", ready.file)
+        try {
+            startActivity(
+                Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+            )
+        } catch (_: ActivityNotFoundException) {
+            toast("No se pudo abrir el instalador de Android")
         }
     }
 

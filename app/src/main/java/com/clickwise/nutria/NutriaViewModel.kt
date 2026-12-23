@@ -15,9 +15,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONException
@@ -37,6 +37,8 @@ class NutriaViewModel @JvmOverloads constructor(
     private val api: Api = Api(BuildConfig.API_URL, File(app.noBackupFilesDir, "session.json")),
     // Las pruebas pasan otra carpeta para no tocar los datos reales.
     dir: File = app.noBackupFilesDir,
+    private val updater: Updater = Updater(BuildConfig.UPDATES_URL),
+    private val updates: File = File(app.cacheDir, "updates"),
 ) : AndroidViewModel(app) {
     // Rutas fijas: si Android cierra la app mientras la cámara está abierta, al volver se encuentra la foto.
     private val original = File(app.cacheDir, "camera/original.jpg")
@@ -84,7 +86,11 @@ class NutriaViewModel @JvmOverloads constructor(
     var profile by mutableStateOf<Profile?>(null)
         private set
 
+    var update by mutableStateOf<Update?>(null)
+        private set
+
     private var loadJob: Job? = null
+    private var updateJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -117,7 +123,8 @@ class NutriaViewModel @JvmOverloads constructor(
 
     fun logout() {
         // Cancelar primero: una respuesta tardía no debe volver a crear nada.
-        viewModelScope.coroutineContext.cancelChildren()
+        // La actualización sigue: cancelada se quedaría colgada.
+        viewModelScope.coroutineContext.job.children.filter { it != updateJob }.forEach { it.cancel() }
         api.logout()
         original.delete()
         shrunk.delete()
@@ -139,6 +146,43 @@ class NutriaViewModel @JvmOverloads constructor(
         sending = false
         photoError = null
         onNotesChange("")
+    }
+
+    fun checkUpdate() {
+        if (updateJob?.isActive == true) return
+        updateJob = viewModelScope.launch {
+            val latest = withContext(Dispatchers.IO) { updater.latestVersion() } ?: return@launch
+            // Cortar un envío podría duplicar la comida.
+            while (sending || preparing) delay(200)
+            val current = update
+            when {
+                latest <= BuildConfig.VERSION_CODE -> update = null
+                current is Update.Ready && current.version == latest && current.file.exists() -> Unit
+                else -> fetchUpdate(latest)
+            }
+        }
+    }
+
+    fun downloadUpdate(version: Int) {
+        if (updateJob?.isActive == true) return
+        updateJob = viewModelScope.launch { fetchUpdate(version) }
+    }
+
+    private suspend fun fetchUpdate(version: Int) {
+        val apk = File(updates, "nutria-$version.apk")
+        update = Update.Downloading(version, 0)
+        update = try {
+            withContext(Dispatchers.IO) {
+                updater.download(version, apk) {
+                    ensureActive()
+                    update = Update.Downloading(version, it)
+                }
+            }
+            Update.Ready(version, apk)
+        } catch (e: IOException) {
+            Log.e("NutrIA", "No se pudo descargar la actualización", e)
+            Update.Failed(version)
+        }
     }
 
     fun saveProfile(value: Profile, onSaved: () -> Unit) {

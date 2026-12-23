@@ -100,6 +100,7 @@ fun ProfileContent(
         if (profile != null) Results(profile)
         DataForm(draft, onDraftChange, onContinue)
         BodyFatCard(profile, measures, onMeasuresChange, onSaveMeasures)
+        VersionText()
     }
 }
 
