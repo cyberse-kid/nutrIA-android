@@ -103,6 +103,8 @@ class MainActivity : ComponentActivity() {
         model.checkUpdate()
     }
 
+    // Obsoleta, pero con ACTION_VIEW Android pregunta con qué abrir el APK si hay otra app que los acepte.
+    @Suppress("DEPRECATION")
     private fun install() {
         val ready = model.update as? Update.Ready ?: return
         // El sistema puede haber vaciado la caché.
@@ -110,7 +112,7 @@ class MainActivity : ComponentActivity() {
         val uri = FileProvider.getUriForFile(this, "$packageName.files", ready.file)
         try {
             startActivity(
-                Intent(Intent.ACTION_VIEW)
+                Intent(Intent.ACTION_INSTALL_PACKAGE)
                     .setDataAndType(uri, "application/vnd.android.package-archive")
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
             )

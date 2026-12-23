@@ -15,6 +15,9 @@ concurrency:
 jobs:
   beta:
     runs-on: ubuntu-latest
+    env:
+      # Sin esto, en GitHub el compilador busca la clave en otra carpeta y se inventa una nueva.
+      ANDROID_USER_HOME: /home/runner/.android
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,13 +38,21 @@ jobs:
             echo "::error::Falta el secreto DEBUG_KEYSTORE_BASE64 (debug.keystore del PC en base64)"
             exit 1
           fi
-          mkdir -p ~/.android
-          echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > ~/.android/debug.keystore
+          mkdir -p "$ANDROID_USER_HOME"
+          echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > "$ANDROID_USER_HOME/debug.keystore"
 
       - name: Compilar y probar
         run: |
           chmod +x gradlew
           ./gradlew :app:testDebugUnitTest :app:assembleRelease
+
+      - name: Comprobar la firma
+        run: |
+          # Con otra clave, Android rechaza la actualización en los móviles que ya tienen la app.
+          signer=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
+          "$signer" verify --print-certs app/build/outputs/apk/release/app-release.apk \
+            | grep -q 4e1864258fe53d55e92b8cf9a01d7e583638afe648784d4196252c1daf00a089 \
+            || { echo "::error::El APK no está firmado con la clave de NutrIA"; exit 1; }
 
       - name: Publicar
         env:
