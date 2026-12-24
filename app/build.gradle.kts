@@ -65,6 +65,10 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.play.services.fitness)
+    constraints {
+        // play-services arrastra una versión antigua que rompe los permisos y lint rechaza.
+        implementation(libs.androidx.fragment)
+    }
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
