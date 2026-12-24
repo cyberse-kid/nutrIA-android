@@ -36,6 +36,14 @@ class MainActivity : ComponentActivity() {
         if (granted) openCamera() else toast("Activa el permiso de cámara en los ajustes de la app")
     }
 
+    private val askSteps = registerForActivityResult(RequestPermission()) { granted ->
+        if (granted) {
+            lifecycleScope.launch { model.refreshSteps() }
+        } else {
+            toast("Activa el permiso de actividad física en los ajustes de la app")
+        }
+    }
+
     private val takePicture = registerForActivityResult(TakePicture()) { taken ->
         if (taken) model.onPhotoTaken()
     }
@@ -68,6 +76,7 @@ class MainActivity : ComponentActivity() {
                         sending = model.sending,
                         photoError = model.photoError,
                         profile = model.profile,
+                        stepCount = model.steps,
                         photoFile = model::photoFile,
                         onSelectDay = model::selectDay,
                         onReloadDay = model::reloadDay,
@@ -77,6 +86,8 @@ class MainActivity : ComponentActivity() {
                         onSendPhoto = model::sendPhoto,
                         onDiscardPhoto = model::discard,
                         onSaveProfile = model::saveProfile,
+                        // Solo se ofrece si falta el permiso, y eso no pasa antes de Android 10.
+                        onAllowSteps = { askSteps.launch("android.permission.ACTIVITY_RECOGNITION") },
                         onLogout = model::logout,
                     )
                 } else {
@@ -92,6 +103,7 @@ class MainActivity : ComponentActivity() {
         }
         // Al volver a primer plano se comprueba el día, y con la app delante se espera al siguiente.
         lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { model.followDay() } }
+        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { model.followSteps() } }
         // Antes de Android 13 las notificaciones no necesitan permiso.
         if (savedInstanceState == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)

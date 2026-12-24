@@ -39,6 +39,7 @@ class NutriaViewModel @JvmOverloads constructor(
     dir: File = app.noBackupFilesDir,
     private val updater: Updater = Updater(BuildConfig.UPDATES_URL),
     private val updates: File = File(app.cacheDir, "updates"),
+    private val stepCounter: StepCounter = StepCounter(app),
 ) : AndroidViewModel(app) {
     // Rutas fijas: si Android cierra la app mientras la cámara está abierta, al volver se encuentra la foto.
     private val original = File(app.cacheDir, "camera/original.jpg")
@@ -84,6 +85,10 @@ class NutriaViewModel @JvmOverloads constructor(
         private set
 
     var profile by mutableStateOf<Profile?>(null)
+        private set
+
+    /** Null hasta la primera lectura. */
+    var steps by mutableStateOf<Steps?>(null)
         private set
 
     var update by mutableStateOf<Update?>(null)
@@ -146,6 +151,24 @@ class NutriaViewModel @JvmOverloads constructor(
         sending = false
         photoError = null
         onNotesChange("")
+    }
+
+    /** Relee los pasos cada pocos segundos hasta que se cancele. */
+    suspend fun followSteps() {
+        while (true) {
+            refreshSteps()
+            delay(10_000)
+        }
+    }
+
+    suspend fun refreshSteps() {
+        steps = try {
+            withContext(Dispatchers.IO) { stepCounter.today() }
+        } catch (e: IOException) {
+            Log.e("NutrIA", "No se pudieron leer los pasos", e)
+            // Un fallo suelto no borra lo que ya se veía.
+            steps as? Steps.Count ?: Steps.Unavailable
+        }
     }
 
     fun checkUpdate() {

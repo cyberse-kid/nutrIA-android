@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
@@ -43,6 +44,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -100,7 +102,10 @@ import com.clickwise.nutria.MeasuresDraft
 import com.clickwise.nutria.Profile
 import com.clickwise.nutria.ProfileDraft
 import com.clickwise.nutria.R
+import com.clickwise.nutria.STEP_GOAL
+import com.clickwise.nutria.Steps
 import com.clickwise.nutria.remaining
+import com.clickwise.nutria.stepCalories
 import com.clickwise.nutria.toDraft
 import com.clickwise.nutria.toMeasures
 import com.clickwise.nutria.ui.theme.Accent
@@ -143,6 +148,7 @@ fun HomeScreen(
     sending: Boolean,
     photoError: String?,
     profile: Profile?,
+    stepCount: Steps?,
     photoFile: (mealId: Int) -> File,
     onSelectDay: (LocalDate) -> Unit,
     onReloadDay: () -> Unit,
@@ -152,6 +158,7 @@ fun HomeScreen(
     onSendPhoto: () -> Unit,
     onDiscardPhoto: () -> Unit,
     onSaveProfile: (Profile, onSaved: () -> Unit) -> Unit,
+    onAllowSteps: () -> Unit,
     onLogout: () -> Unit,
 ) {
     var pickingDay by rememberSaveable { mutableStateOf(false) }
@@ -256,6 +263,10 @@ fun HomeScreen(
                     }
                 }
                 item {
+                    // En el mismo elemento, también para no mover la posición de la foto pendiente.
+                    if (day == today && stepCount != null) {
+                        StepsCard(stepCount, onAllowSteps, Modifier.padding(bottom = 12.dp))
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         val card = Modifier.weight(1f)
                         MacroCard("Proteínas", goal.proteinG, meals.sumOf { it.proteinG }, R.drawable.ic_protein, ProteinColor, card)
@@ -427,6 +438,42 @@ private fun CaloriesCard(goal: Int, eaten: Int) {
                 Text(if (left.isOver) "Calorías de más" else "Calorías restantes", color = TextSecondary, fontSize = 14.sp)
             }
             Ring(left.progress, Accent, R.drawable.ic_calories, size = 112.dp, stroke = 12.dp)
+        }
+    }
+}
+
+@Composable
+private fun StepsCard(steps: Steps, onAllow: () -> Unit, modifier: Modifier) {
+    Panel(modifier.fillMaxWidth()) {
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(painterResource(R.drawable.ic_steps), null, Modifier.size(22.dp), tint = Accent)
+                Spacer(Modifier.width(8.dp))
+                if (steps is Steps.Count) {
+                    Text("%,d".format(spanish, steps.value), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        " / ${"%,d".format(spanish, STEP_GOAL)} pasos",
+                        Modifier.weight(1f), color = TextSecondary, fontSize = 14.sp,
+                    )
+                    Text("≈ ${stepCalories(steps.value)} kcal", fontSize = 14.sp)
+                } else {
+                    Text("Pasos", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            when (steps) {
+                is Steps.Count -> LinearProgressIndicator(
+                    { (steps.value / STEP_GOAL.toFloat()).coerceAtMost(1f) },
+                    Modifier.fillMaxWidth().height(10.dp).semantics { contentDescription = "Pasos de hoy" },
+                    trackColor = Track, drawStopIndicator = {},
+                )
+                Steps.NeedsPermission -> Button(onAllow, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    Text("Activar contador de pasos")
+                }
+                Steps.Unavailable -> Text(
+                    "No se pueden contar los pasos. Comprueba que los Servicios de Google Play estén actualizados.",
+                    color = TextSecondary, fontSize = 14.sp,
+                )
+            }
         }
     }
 }
@@ -662,9 +709,9 @@ private fun HomeScreenPreview() {
     NutrIATheme {
         HomeScreen(
             today = LocalDate.now(), day = LocalDate.now(), meals = emptyList(), loading = false, dayError = null,
-            photo = ImageBitmap(400, 300), preparing = false, notes = "150 g de arroz", sending = false, photoError = null, profile = null, photoFile = { File("") },
+            photo = ImageBitmap(400, 300), preparing = false, notes = "150 g de arroz", sending = false, photoError = null, profile = null, stepCount = Steps.Count(3250), photoFile = { File("") },
             onSelectDay = {}, onReloadDay = {}, onTakePhoto = {}, onPickPhoto = {}, onNotesChange = {},
-            onSendPhoto = {}, onDiscardPhoto = {}, onSaveProfile = { _, _ -> }, onLogout = {},
+            onSendPhoto = {}, onDiscardPhoto = {}, onSaveProfile = { _, _ -> }, onAllowSteps = {}, onLogout = {},
         )
     }
 }
