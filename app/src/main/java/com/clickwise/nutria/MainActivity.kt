@@ -24,7 +24,13 @@ import com.clickwise.nutria.ui.HomeScreen
 import com.clickwise.nutria.ui.LoginScreen
 import com.clickwise.nutria.ui.UpdateScreen
 import com.clickwise.nutria.ui.theme.NutrIATheme
+import com.clickwise.nutria.ui.theme.Palette
+import com.clickwise.nutria.ui.theme.palette
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.time.Duration
+import java.time.LocalDateTime
+import java.time.temporal.ChronoUnit
 
 class MainActivity : ComponentActivity() {
     private val model: NutriaViewModel by viewModels()
@@ -110,9 +116,19 @@ class MainActivity : ComponentActivity() {
         // Al volver a primer plano se comprueba el día, y con la app delante se espera al siguiente.
         lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { model.followDay() } }
         lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { model.followSteps() } }
+        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { followHour() } }
         // Antes de Android 13 las notificaciones no necesitan permiso.
         if (savedInstanceState == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    /** Cambia los colores al empezar cada hora. No termina: se cancela. */
+    private suspend fun followHour() {
+        while (true) {
+            val now = LocalDateTime.now()
+            palette = Palette(now.hour)
+            delay(Duration.between(now, now.truncatedTo(ChronoUnit.HOURS).plusHours(1)).toMillis().coerceAtLeast(1_000))
         }
     }
 

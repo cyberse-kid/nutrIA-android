@@ -5,7 +5,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-private val NutrIAColors = darkColorScheme(
+private fun nutriaColors() = darkColorScheme(
     primary = Accent,
     onPrimary = Background,
     background = Background,
@@ -20,5 +20,5 @@ private val NutrIAColors = darkColorScheme(
 
 @Composable
 fun NutrIATheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = NutrIAColors, typography = Typography, content = content)
+    MaterialTheme(colorScheme = nutriaColors(), typography = Typography, content = content)
 }
