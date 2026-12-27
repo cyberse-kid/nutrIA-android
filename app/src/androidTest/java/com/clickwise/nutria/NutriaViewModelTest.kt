@@ -228,6 +228,31 @@ class NutriaViewModelTest {
     }
 
     @Test
+    fun routineAndItsCaloriesSurviveRestartUntilLogout() {
+        val routine = Routine(1, "Día de \"pecho\"", listOf(Exercise("Press banca", 4, 10)))
+        val model = newViewModel()
+        await { model.training != null }
+        instrumentation.runOnMainSync {
+            model.saveRoutine(routine)
+            model.markRoutine(routine, done = true)
+            model.markRoutine(routine, done = true)
+        }
+        val calories = routine.calories(null)
+        assertEquals(listOf(Reward("1", routine.name, calories)), model.rewards)
+        await { File(dir, "training.json").run { exists() && calories.toString() in readText() } }
+
+        val restarted = newViewModel()
+        await { restarted.training != null }
+        assertEquals(listOf(routine), restarted.training!!.routines)
+        assertEquals(calories, restarted.training!!.extra(restarted.today))
+        assertEquals(emptyList<Reward>(), restarted.rewards)
+
+        instrumentation.runOnMainSync { restarted.logout() }
+        assertEquals(Training(), restarted.training)
+        assertFalse(File(dir, "training.json").exists())
+    }
+
+    @Test
     fun profileSurvivesRestartUntilLogout() {
         val profile = Profile(Sex.FEMALE, 30, 60.5, 165.0, ActivityLevel.LIGHT, neckCm = 32.0, waistCm = 70.0, goal = WeightGoal.MODERATE_DEFICIT)
         val model = newViewModel()

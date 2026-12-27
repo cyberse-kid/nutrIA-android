@@ -21,9 +21,6 @@ import java.util.concurrent.TimeoutException
 
 const val STEP_GOAL = 10_000
 
-/** Calorías estimadas: 200 al llegar a [STEP_GOAL] pasos, sin contar el peso ni el ritmo. */
-fun stepCalories(steps: Int): Int = steps * 200 / STEP_GOAL
-
 sealed interface Steps {
     data object NeedsPermission : Steps
     data object Unavailable : Steps

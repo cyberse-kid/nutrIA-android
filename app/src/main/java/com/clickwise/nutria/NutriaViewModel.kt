@@ -23,6 +23,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONException
 import java.io.File
 import java.io.IOException
+import java.time.DateTimeException
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -48,8 +49,9 @@ class NutriaViewModel @JvmOverloads constructor(
     private val pendingNotes = File(dir, "pending.txt")
     private val photos = File(dir, "photos")
     private val profileFile = File(dir, "profile.json")
-    private val profileTemp = File(dir, "profile.tmp")
-    private val profileLock = Any()
+    private val trainingFile = File(dir, "training.json")
+    private val temp = File(dir, "saving.tmp")
+    private val filesLock = Any()
 
     // Un solo hilo: las escrituras llegan al disco en orden.
     private val writeDispatcher = Dispatchers.IO.limitedParallelism(1)
@@ -87,6 +89,14 @@ class NutriaViewModel @JvmOverloads constructor(
     var profile by mutableStateOf<Profile?>(null)
         private set
 
+    /** Null hasta que se lee el archivo; antes no se cambia nada, para no pisarlo. */
+    var training by mutableStateOf<Training?>(null)
+        private set
+
+    /** De hoy, en orden de llegada. */
+    var rewards by mutableStateOf(emptyList<Reward>())
+        private set
+
     /** Null hasta la primera lectura. */
     var steps by mutableStateOf<Steps?>(null)
         private set
@@ -112,6 +122,7 @@ class NutriaViewModel @JvmOverloads constructor(
             // Sin pisar uno guardado mientras se leía.
             if (profile == null) profile = saved
         }
+        viewModelScope.launch { training = withContext(Dispatchers.IO) { loadTraining() } }
         if (loggedIn) reloadDay()
     }
 
@@ -135,11 +146,14 @@ class NutriaViewModel @JvmOverloads constructor(
         shrunk.delete()
         pending.delete()
         // El candado espera a una escritura en curso; las que no hayan empezado ya están canceladas.
-        synchronized(profileLock) {
+        synchronized(filesLock) {
             profileFile.delete()
-            profileTemp.delete()
+            trainingFile.delete()
+            temp.delete()
         }
         profile = null
+        training = Training()
+        rewards = emptyList()
         loggedIn = false
         busy = false
         formError = null
@@ -162,12 +176,56 @@ class NutriaViewModel @JvmOverloads constructor(
     }
 
     suspend fun refreshSteps() {
+        val now = LocalDateTime.now()
         steps = try {
-            withContext(Dispatchers.IO) { stepCounter.today() }
+            withContext(Dispatchers.IO) { stepCounter.today(now) }
         } catch (e: IOException) {
             Log.e("NutrIA", "No se pudieron leer los pasos", e)
             // Un fallo suelto no borra lo que ya se veía.
             steps as? Steps.Count ?: Steps.Unavailable
+        }
+        // shortcut: solo cuenta si se abre la app ese mismo día; leer también los pasos de ayer si se echa en falta.
+        val count = (steps as? Steps.Count)?.value ?: return
+        if (loggedIn && count >= STEP_GOAL) earn(nutriaDay(now), STEPS_SOURCE, "¡10.000 pasos!", STEP_CALORIES)
+    }
+
+    fun saveRoutine(routine: Routine) = training?.let { changeTraining(it.save(routine)) }
+
+    fun deleteRoutine(id: Long) = training?.let { saved ->
+        changeTraining(saved.copy(routines = saved.routines.filter { it.id != id }))
+    }
+
+    fun markRoutine(routine: Routine, done: Boolean) =
+        earn(today, routine.id.toString(), routine.name, if (done) routine.calories(profile?.weightKg) else 0)
+
+    fun onRewardShown() {
+        rewards = rewards.drop(1)
+    }
+
+    private fun earn(date: LocalDate, source: String, title: String, calories: Int) {
+        changeTraining(training?.record(date, source, calories) ?: return)
+        rewards = rewards.filter { it.source != source }
+        if (calories > 0 && date == today) rewards += Reward(source, title, calories)
+    }
+
+    private fun changeTraining(value: Training) {
+        training = value
+        viewModelScope.launch {
+            try {
+                write(trainingFile, value.toJson())
+            } catch (e: IOException) {
+                Log.e("NutrIA", "No se pudieron guardar los ejercicios", e)
+                Toast.makeText(app, "No se pudieron guardar tus ejercicios. Inténtalo de nuevo.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Escribe aparte y renombra: si se corta a medias, queda lo anterior. */
+    private suspend fun write(file: File, text: String) = withContext(writeDispatcher) {
+        synchronized(filesLock) {
+            ensureActive()
+            temp.writeText(text)
+            if (!temp.renameTo(file)) throw IOException("No se pudo guardar ${file.name}")
         }
     }
 
@@ -211,13 +269,7 @@ class NutriaViewModel @JvmOverloads constructor(
     fun saveProfile(value: Profile, onSaved: () -> Unit) {
         viewModelScope.launch {
             try {
-                withContext(writeDispatcher) {
-                    synchronized(profileLock) {
-                        ensureActive()
-                        profileTemp.writeText(value.toJson())
-                        if (!profileTemp.renameTo(profileFile)) throw IOException("No se pudo mover el perfil")
-                    }
-                }
+                write(profileFile, value.toJson())
                 profile = value
                 Toast.makeText(app, "Datos guardados", Toast.LENGTH_SHORT).show()
                 onSaved()
@@ -266,6 +318,7 @@ class NutriaViewModel @JvmOverloads constructor(
         // Quien miraba «Hoy» pasa al día nuevo; otro día elegido se respeta.
         val following = day == today
         today = now
+        rewards = emptyList()
         if (!following) return
         if (loggedIn) selectDay(now) else day = now
     }
@@ -412,6 +465,16 @@ class NutriaViewModel @JvmOverloads constructor(
         null
     } catch (_: IllegalArgumentException) {
         null
+    }
+
+    private fun loadTraining(): Training = try {
+        trainingFromJson(trainingFile.readText())
+    } catch (_: IOException) {
+        Training()
+    } catch (e: JSONException) {
+        Training().also { Log.e("NutrIA", "Ejercicios ilegibles", e) }
+    } catch (e: DateTimeException) {
+        Training().also { Log.e("NutrIA", "Ejercicios ilegibles", e) }
     }
 
     private fun load(file: File) = BitmapFactory.decodeFile(file.path)?.asImageBitmap()

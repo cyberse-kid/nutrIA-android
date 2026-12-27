@@ -77,6 +77,8 @@ class MainActivity : ComponentActivity() {
                         photoError = model.photoError,
                         profile = model.profile,
                         stepCount = model.steps,
+                        training = model.training ?: Training(),
+                        rewards = model.rewards,
                         photoFile = model::photoFile,
                         onSelectDay = model::selectDay,
                         onReloadDay = model::reloadDay,
@@ -88,6 +90,10 @@ class MainActivity : ComponentActivity() {
                         onSaveProfile = model::saveProfile,
                         // Solo se ofrece si falta el permiso, y eso no pasa antes de Android 10.
                         onAllowSteps = { askSteps.launch("android.permission.ACTIVITY_RECOGNITION") },
+                        onSaveRoutine = { model.saveRoutine(it) },
+                        onDeleteRoutine = { model.deleteRoutine(it) },
+                        onMarkRoutine = model::markRoutine,
+                        onRewardShown = model::onRewardShown,
                         onLogout = model::logout,
                     )
                 } else {

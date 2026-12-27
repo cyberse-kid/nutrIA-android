@@ -1,11 +1,17 @@
 package com.clickwise.nutria.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +33,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.selection.selectable
@@ -59,6 +66,7 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -72,6 +80,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.inset
@@ -102,10 +111,14 @@ import com.clickwise.nutria.MeasuresDraft
 import com.clickwise.nutria.Profile
 import com.clickwise.nutria.ProfileDraft
 import com.clickwise.nutria.R
+import com.clickwise.nutria.Reward
+import com.clickwise.nutria.Routine
+import com.clickwise.nutria.RoutineDraft
+import com.clickwise.nutria.STEP_CALORIES
 import com.clickwise.nutria.STEP_GOAL
 import com.clickwise.nutria.Steps
+import com.clickwise.nutria.Training
 import com.clickwise.nutria.remaining
-import com.clickwise.nutria.stepCalories
 import com.clickwise.nutria.toDraft
 import com.clickwise.nutria.toMeasures
 import com.clickwise.nutria.ui.theme.Accent
@@ -114,11 +127,13 @@ import com.clickwise.nutria.ui.theme.BackgroundTop
 import com.clickwise.nutria.ui.theme.CarbsColor
 import com.clickwise.nutria.ui.theme.Card
 import com.clickwise.nutria.ui.theme.CardBorder
+import com.clickwise.nutria.ui.theme.ExtraColor
 import com.clickwise.nutria.ui.theme.FatColor
 import com.clickwise.nutria.ui.theme.NutrIATheme
 import com.clickwise.nutria.ui.theme.ProteinColor
 import com.clickwise.nutria.ui.theme.TextSecondary
 import com.clickwise.nutria.ui.theme.Track
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import java.time.Instant
@@ -127,6 +142,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.roundToInt
 
 internal val spanish = Locale.forLanguageTag("es")
 private val dayFormat = DateTimeFormatter.ofPattern("d MMM", spanish)
@@ -134,6 +150,8 @@ internal val timeFormat = DateTimeFormatter.ofPattern("H:mm")
 
 // Posición en la lista de la foto pendiente: cabecera, días, calorías, macros y título van antes.
 private const val PHOTO_ITEM = 5
+
+private enum class Section { DAY, EXERCISES, PROFILE }
 
 @Composable
 fun HomeScreen(
@@ -149,6 +167,8 @@ fun HomeScreen(
     photoError: String?,
     profile: Profile?,
     stepCount: Steps?,
+    training: Training,
+    rewards: List<Reward>,
     photoFile: (mealId: Int) -> File,
     onSelectDay: (LocalDate) -> Unit,
     onReloadDay: () -> Unit,
@@ -159,6 +179,10 @@ fun HomeScreen(
     onDiscardPhoto: () -> Unit,
     onSaveProfile: (Profile, onSaved: () -> Unit) -> Unit,
     onAllowSteps: () -> Unit,
+    onSaveRoutine: (Routine) -> Unit,
+    onDeleteRoutine: (id: Long) -> Unit,
+    onMarkRoutine: (Routine, done: Boolean) -> Unit,
+    onRewardShown: () -> Unit,
     onLogout: () -> Unit,
 ) {
     var pickingDay by rememberSaveable { mutableStateOf(false) }
@@ -170,19 +194,20 @@ fun HomeScreen(
     LaunchedEffect(openMeal, loading) {
         if (openMeal == null && !loading) openMealId = null
     }
-    var showingProfile by rememberSaveable { mutableStateOf(false) }
+    var section by rememberSaveable { mutableStateOf(Section.DAY) }
+    var routineDraft by rememberSaveable { mutableStateOf<RoutineDraft?>(null) }
     // Null hasta que se escribe algo: mientras tanto el formulario muestra lo guardado.
     var draft by rememberSaveable { mutableStateOf<ProfileDraft?>(null) }
     var measures by rememberSaveable { mutableStateOf<MeasuresDraft?>(null) }
     var steps by rememberSaveable { mutableStateOf<ProfileSteps?>(null) }
     val form = draft ?: profile?.toDraft() ?: ProfileDraft()
     val goal = profile?.let { DailyGoal(it.calories) } ?: DailyGoal()
-    val shownPhoto = photo.takeIf { !showingProfile && day == today && !preparing }
+    val shownPhoto = photo.takeIf { section == Section.DAY && day == today && !preparing }
     val preparingToday = preparing && day == today
     val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
     val selectDay = { date: LocalDate ->
-        showingProfile = false
+        section = Section.DAY
         onSelectDay(date)
     }
     val busyPhoto = preparing || sending
@@ -192,13 +217,15 @@ fun HomeScreen(
         if (shownPhoto != null) list.animateScrollToItem(PHOTO_ITEM)
     }
 
+    BackHandler(section == Section.EXERCISES && routineDraft != null) { routineDraft = null }
+
     Scaffold(
         modifier = Modifier.background(Brush.verticalGradient(listOf(BackgroundTop, Background))),
         containerColor = Color.Transparent,
         contentColor = Color.White,
         floatingActionButton = {
             // Con una foto pendiente a la vista taparía sus botones; para cambiarla se descarta primero.
-            if (!showingProfile && shownPhoto == null && !preparingToday) {
+            if (section == Section.DAY && shownPhoto == null && !preparingToday) {
                 FloatingActionButton(
                     onClick = {
                         if (!busyPhoto) {
@@ -233,9 +260,43 @@ fun HomeScreen(
         ) {
             item { Header(onPickDay = { pickingDay = true }, onLogout = { confirmingLogout = true }) }
             item {
-                DayTabs(day, today, showingProfile, onSelect = selectDay, onProfile = { showingProfile = true })
+                DayTabs(day, today, section, onSelect = selectDay, onSection = { section = it })
             }
-            if (showingProfile) {
+            if (section == Section.EXERCISES) {
+                item(key = "exercises") {
+                    ExercisesContent(
+                        training.routines,
+                        training.days[today].orEmpty(),
+                        profile?.weightKg,
+                        routineDraft,
+                        onDraftChange = {
+                            // Al abrir o cerrar el formulario cambia todo el contenido: se empieza por arriba.
+                            if ((it == null) != (routineDraft == null)) scope.launch { list.scrollToItem(0) }
+                            routineDraft = it
+                        },
+                        onSave = {
+                            focusManager.clearFocus()
+                            routineDraft = null
+                            onSaveRoutine(it)
+                            scope.launch { list.scrollToItem(0) }
+                        },
+                        onDelete = {
+                            routineDraft = null
+                            onDeleteRoutine(it)
+                            scope.launch { list.scrollToItem(0) }
+                        },
+                        onMark = { routine, done ->
+                            onMarkRoutine(routine, done)
+                            // A la pantalla principal, donde se ve sumar.
+                            if (done) {
+                                section = Section.DAY
+                                if (day != today) onSelectDay(today)
+                                scope.launch { list.scrollToItem(0) }
+                            }
+                        },
+                    )
+                }
+            } else if (section == Section.PROFILE) {
                 item(key = "profile") {
                     ProfileContent(
                         profile,
@@ -253,10 +314,16 @@ fun HomeScreen(
             } else {
                 item {
                     Column {
-                        CaloriesCard(goal.calories, meals.sumOf { it.calories })
+                        // Otro día empieza de cero, sin animar la diferencia.
+                        key(day) {
+                            CaloriesCard(
+                                goal.calories, meals.sumOf { it.calories }, training.extra(day),
+                                if (day == today) rewards else emptyList(), onRewardShown,
+                            )
+                        }
                         // Dentro del mismo elemento para no mover la posición de la foto pendiente.
                         if (profile == null) {
-                            TextButton(onClick = { showingProfile = true }) {
+                            TextButton(onClick = { section = Section.PROFILE }) {
                                 Text("Objetivo genérico. Completa tus datos para calcular el tuyo", color = TextSecondary)
                             }
                         }
@@ -350,7 +417,7 @@ fun HomeScreen(
         AlertDialog(
             onDismissRequest = { confirmingLogout = false },
             title = { Text("¿Cerrar sesión?") },
-            text = { Text("Se borrarán tus datos personales y la foto que no se haya enviado.") },
+            text = { Text("Se borrarán tus datos personales, tus rutinas, las calorías ganadas con ejercicio y la foto que no se haya enviado.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmingLogout = false
@@ -388,17 +455,19 @@ private fun Header(onPickDay: () -> Unit, onLogout: () -> Unit) {
 private fun DayTabs(
     day: LocalDate,
     today: LocalDate,
-    showingProfile: Boolean,
+    section: Section,
     onSelect: (LocalDate) -> Unit,
-    onProfile: () -> Unit,
+    onSection: (Section) -> Unit,
 ) {
-    Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Tab("Hoy", !showingProfile && day == today) { onSelect(today) }
+    val showingDay = section == Section.DAY
+    Row(Modifier.horizontalScroll(rememberScrollState()).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Tab("Hoy", showingDay && day == today) { onSelect(today) }
         if (day != today) {
             val label = if (day == today.minusDays(1)) "Ayer" else day.format(dayFormat)
-            Tab(label, !showingProfile) { onSelect(day) }
+            Tab(label, showingDay) { onSelect(day) }
         }
-        Tab("Mis datos", showingProfile, onProfile)
+        Tab("Ejercicios", section == Section.EXERCISES) { onSection(Section.EXERCISES) }
+        Tab("Mis datos", section == Section.PROFILE) { onSection(Section.PROFILE) }
     }
 }
 
@@ -429,15 +498,52 @@ private fun Tab(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun CaloriesCard(goal: Int, eaten: Int) {
-    val left = remaining(goal, eaten)
+private fun CaloriesCard(goal: Int, eaten: Int, extra: Int, rewards: List<Reward>, onRewardShown: () -> Unit) {
+    val reward = rewards.firstOrNull()
+    // Lo que se ve sumado: empieza sin lo pendiente de animar.
+    val shown = remember { Animatable((extra - rewards.sumOf { it.calories }).toFloat()) }
+    val badge = remember { Animatable(0f) }
+    LaunchedEffect(reward, extra) {
+        if (reward != null) {
+            badge.animateTo(1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessLow))
+            delay(1_000)
+            badge.animateTo(0f, tween(300))
+        }
+        shown.animateTo((extra - rewards.drop(1).sumOf { it.calories }).toFloat(), tween(1_200))
+        if (reward != null) onRewardShown()
+    }
+    val added = shown.value.roundToInt()
+    val left = remaining(goal + added, eaten)
     Panel(Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(horizontal = 24.dp, vertical = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.graphicsLayer { alpha = 1f - 0.85f * badge.value.coerceIn(0f, 1f) }
+                .padding(horizontal = 24.dp, vertical = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Column(Modifier.weight(1f)) {
                 Text("${left.amount}", fontSize = 48.sp, lineHeight = 52.sp, fontWeight = FontWeight.Bold)
                 Text(if (left.isOver) "Calorías de más" else "Calorías restantes", color = TextSecondary, fontSize = 14.sp)
+                if (added > 0) Text("+$added kcal ganadas", color = ExtraColor, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
-            Ring(left.progress, Accent, R.drawable.ic_calories, size = 112.dp, stroke = 12.dp)
+            Ring(
+                left.progress, Accent, R.drawable.ic_calories, size = 112.dp, stroke = 12.dp,
+                extra = shown.value / (goal + shown.value),
+            )
+        }
+        if (reward != null) {
+            Column(
+                Modifier.fillMaxWidth().padding(vertical = 28.dp, horizontal = 16.dp)
+                    .graphicsLayer {
+                        alpha = badge.value.coerceIn(0f, 1f)
+                        scaleX = badge.value
+                        scaleY = badge.value
+                    }
+                    .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(reward.title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("+${reward.calories} kcal", color = ExtraColor, fontSize = 40.sp, lineHeight = 48.sp, fontWeight = FontWeight.Bold)
+            }
         }
     }
 }
@@ -455,7 +561,8 @@ private fun StepsCard(steps: Steps, onAllow: () -> Unit, modifier: Modifier) {
                         " / ${"%,d".format(spanish, STEP_GOAL)} pasos",
                         Modifier.weight(1f), color = TextSecondary, fontSize = 14.sp,
                     )
-                    Text("≈ ${stepCalories(steps.value)} kcal", fontSize = 14.sp)
+                    val reached = steps.value >= STEP_GOAL
+                    Text("+$STEP_CALORIES kcal", color = if (reached) ExtraColor else TextSecondary, fontSize = 14.sp)
                 } else {
                     Text("Pasos", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 }
@@ -494,13 +601,23 @@ private fun MacroCard(name: String, goal: Int, eaten: Int, @DrawableRes icon: In
     }
 }
 
+/** [extra] es la parte final del círculo, en azul, que se ha ganado con pasos y ejercicios. */
 @Composable
-private fun Ring(progress: Float, color: Color, @DrawableRes icon: Int, size: Dp, stroke: Dp, modifier: Modifier = Modifier) {
+private fun Ring(
+    progress: Float,
+    color: Color,
+    @DrawableRes icon: Int,
+    size: Dp,
+    stroke: Dp,
+    modifier: Modifier = Modifier,
+    extra: Float = 0f,
+) {
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val line = Stroke(stroke.toPx(), cap = StrokeCap.Round)
             inset(stroke.toPx() / 2) {
                 drawCircle(Track, style = line)
+                if (extra > 0f) drawArc(ExtraColor, -90f - 360f * extra, 360f * extra, useCenter = false, style = line)
                 if (progress > 0f) drawArc(color, -90f, 360f * progress, useCenter = false, style = line)
             }
         }
@@ -709,9 +826,11 @@ private fun HomeScreenPreview() {
     NutrIATheme {
         HomeScreen(
             today = LocalDate.now(), day = LocalDate.now(), meals = emptyList(), loading = false, dayError = null,
-            photo = ImageBitmap(400, 300), preparing = false, notes = "150 g de arroz", sending = false, photoError = null, profile = null, stepCount = Steps.Count(3250), photoFile = { File("") },
+            photo = ImageBitmap(400, 300), preparing = false, notes = "150 g de arroz", sending = false, photoError = null, profile = null, stepCount = Steps.Count(3250),
+            training = Training(), rewards = emptyList(), photoFile = { File("") },
             onSelectDay = {}, onReloadDay = {}, onTakePhoto = {}, onPickPhoto = {}, onNotesChange = {},
-            onSendPhoto = {}, onDiscardPhoto = {}, onSaveProfile = { _, _ -> }, onAllowSteps = {}, onLogout = {},
+            onSendPhoto = {}, onDiscardPhoto = {}, onSaveProfile = { _, _ -> }, onAllowSteps = {}, onSaveRoutine = {},
+            onDeleteRoutine = {}, onMarkRoutine = { _, _ -> }, onRewardShown = {}, onLogout = {},
         )
     }
 }
